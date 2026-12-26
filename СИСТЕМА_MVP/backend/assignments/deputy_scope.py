@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from datetime import date
 
+from django.core.exceptions import ValidationError
+
 from core.production_time import production_work_date
 from rotations.employee_watch_profile_changes import watch_profiles_on_date
 from rotations.services import approved_watch_extensions_on
@@ -91,3 +93,15 @@ def _in_deputy_roster(employee, brigades, extensions, profiles):
     if brigades == ALL_BRIGADES or employee.pk in extensions:
         return True
     return belongs_to_deputy_watch(profiles.get(employee.pk), brigades)
+
+
+def validate_current_roster(deputy, candidate, work_date):
+    scope = _deputy_brigades(deputy)
+    if scope == ALL_BRIGADES:
+        return
+    profiles = watch_profiles_on_date(work_date, [candidate.pk])
+    if _in_deputy_roster(candidate, scope, (), profiles):
+        return
+    extensions = _deputy_extensions(deputy, work_date, employee_ids=[candidate.pk], include_clerk=True)
+    if not _in_deputy_roster(candidate, scope, extensions, profiles):
+        raise ValidationError('У сотрудника другой бригады нет согласованного продления на эту дату.')

@@ -320,7 +320,7 @@ def _same_retyped_tractor(assignment, role, equipment_id):
 
 
 def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMARY, check_live_booking=True,
-                            equipment_id=None):
+                            equipment_id=None, releasing=None):
     if not employee.is_active or employee.status != Employee.Status.ACTIVE:
         raise ValidationError('Сотрудник неактивен.', code='inactive_employee')
     _validate_crew_position(role, position)
@@ -352,6 +352,7 @@ def _validate_crew_employee(employee, role, *, position=CREW_SLOT_POSITION_PRIMA
             shift_type__in=WorkShiftType.values,
         )
         .exclude(role=role)
+        .exclude(pk=getattr(releasing, 'pk', None))
         .select_related('equipment__equipment_type')
         .first()
     )
@@ -389,7 +390,7 @@ def validate_employee_equipment_organization(employee, equipment):
         )
 
 
-def crew_bookings_on_other_equipment(plan, employee_ids=None, *, equipment_id=None):
+def crew_bookings_on_other_equipment(plan, employee_ids=None, *, equipment_id=None, releasing=None):
     """Other categories that reserve a worker on this production date, in any crew position."""
     bookings = {}
     if plan.housing_preparation_id:
@@ -409,6 +410,13 @@ def crew_bookings_on_other_equipment(plan, employee_ids=None, *, equipment_id=No
             tractors = tractors.filter(pk=equipment_id)
         slots = slots.exclude(plan__role__code='driver', equipment_id__in=tractors)
         assignments = assignments.exclude(role__code='driver', equipment_id__in=tractors)
+        if releasing is not None:
+            assignments = assignments.exclude(pk=releasing.pk)
+            slots = slots.exclude(
+                plan__role__code='driver', plan__status=CrewPlanStatus.PUBLISHED,
+                equipment_id=releasing.equipment_id, shift_type=releasing.shift_type,
+                employee_id=releasing.employee_id,
+            )
     if employee_ids is not None:
         employee_ids = set(employee_ids)
         if not employee_ids:
@@ -435,8 +443,8 @@ def crew_bookings_on_other_equipment(plan, employee_ids=None, *, equipment_id=No
     return bookings
 
 
-def validate_other_crew_bookings(plan, employee_ids, *, equipment_id=None):
-    bookings = crew_bookings_on_other_equipment(plan, employee_ids, equipment_id=equipment_id)
+def validate_other_crew_bookings(plan, employee_ids, *, equipment_id=None, releasing=None):
+    bookings = crew_bookings_on_other_equipment(plan, employee_ids, equipment_id=equipment_id, releasing=releasing)
     if bookings:
         employee_id, location = next(iter(bookings.items()))
         name = Employee.objects.values_list('full_name', flat=True).get(pk=employee_id)
@@ -788,6 +796,7 @@ def update_crew_draft_slot(
     watch_edit_until=None,
     allow_preparation=False,
     reserve_replacement=None,
+    truck_move=None,
 ):
     if specialization_id is not None and (not employee or reported_source is not None):
         raise ValidationError('Выберите сотрудника для сохранения специализации.')
@@ -831,6 +840,20 @@ def update_crew_draft_slot(
         raise ValidationError('Слот техники не найден в черновике.', code='slot_not_found') from error
 
     employee = _crew_plan_employee(employee)
+    if truck_move is not None and (
+        not employee or role.code != 'crew_tractor' or position != CREW_SLOT_POSITION_PRIMARY
+        or allow_factual or reported_source is not None or specialization_id is not None
+        or reserve_replacement is not None or prepared
+    ):
+        raise ValidationError('Пересадка доступна только на место водителя тягача.')
+    if role.code == 'crew_tractor' and position == CREW_SLOT_POSITION_PRIMARY and target_slot.employee_id:
+        from .tractor_transfer import pending_moves, restore_removed_driver
+
+        pending = pending_moves(locked_plan).get(target_slot.employee_id)
+        if pending:
+            if employee:
+                raise ValidationError('Сначала отмените пересадку, сняв водителя с тягача.')
+            restore_removed_driver(pending[1], actor)
     if reserve_replacement is not None:
         from .reserve import validate_replacement
         validate_replacement(
@@ -854,9 +877,13 @@ def update_crew_draft_slot(
         if specialization_id is not None:
             _save_crew_specialization(employee, role, position, specialization_id, actor)
         record_fact = reported_source is not None
+        releasing = None
+        if truck_move is not None:
+            from .tractor_transfer import stage_move
+            releasing = stage_move(locked_plan, target_slot, employee, truck_move, actor)
         try:
             _validate_crew_employee(employee, role, position=position, check_live_booking=not prepared,
-                                    equipment_id=equipment.pk)
+                                    equipment_id=equipment.pk, releasing=releasing)
         except ValidationError as error:
             if specialization_id is not None or not (
                 (allow_factual or record_fact) and position == CREW_SLOT_POSITION_PRIMARY
@@ -865,7 +892,7 @@ def update_crew_draft_slot(
                 raise
             record_fact = True
         validate_employee_equipment_organization(employee, equipment)
-        validate_other_crew_bookings(locked_plan, [employee.pk], equipment_id=equipment.pk)
+        validate_other_crew_bookings(locked_plan, [employee.pk], equipment_id=equipment.pk, releasing=releasing)
         other_reports = locked_plan.slots.filter(reported_employee=employee)
         if reported_source is not None:
             reports = list(other_reports[:2])
@@ -1178,7 +1205,7 @@ def publish_crew_handover(plans, *, access, receipt):
 
 @transaction.atomic
 def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=None, watch_scope=None,
-                            handover=None):
+                            handover=None, truck_moves=None, isolated_release=None, effective_at=None):
     if actor_access is not None and not handover:
         actor, actor_access = _locked_deputy_publish_access(
             actor_access=actor_access,
@@ -1188,7 +1215,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
     role = _crew_plan_role(locked_plan.role)
     if locked_plan.status != CrewPlanStatus.DRAFT:
         raise ValidationError('Этот план уже опубликован.', code='plan_not_draft')
-    now = handover.at if handover else timezone.now()
+    now = handover.at if handover else effective_at or timezone.now()
     work_date = production_work_date(now)
     if watch_scope is None:
         from settlement.watch_arrival_transfer import transferred_project
@@ -1201,6 +1228,15 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             'Черновик уже изменен в другом окне. Обновите данные.',
             code='stale_version',
         )
+
+    prior_trucks = {}
+    if not handover and not watch_scope:
+        if role.code == 'driver' and not isolated_release:
+            from .tractor_transfer import check_truck_publication
+            check_truck_publication(locked_plan)
+        if role.code == 'crew_tractor':
+            from .tractor_transfer import publish_releases
+            prior_trucks = publish_releases(locked_plan, truck_moves, actor, actor_access, now)
 
     slots = list(
         CrewPlanSlot.objects.select_for_update(of=('self',))
@@ -1238,7 +1274,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         Q(role=role) | Q(equipment_id__in=active_equipment_ids)
         | Q(employee_id__in=[slot.employee_id for slot in slots if slot.employee_id]),
     )
-    if handover:
+    if handover or isolated_release or prior_trucks:
         assignment_scope = assignment_scope.filter(shift__isnull=True)
     _close_expired_watch_assignments(assignment_scope, now)
     current_role_assignments = list(
@@ -1466,10 +1502,12 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         revised_watch_assignment_employee_ids(
             assignment for assignment in prior_assignments if assignment.employee_id in primary_employee_ids
         )
-        if actor_access is not None and not watch_scope else set()
+        if actor_access is not None and not watch_scope and not isolated_release else set()
     )
     # Retain this driver's approved watch end without lending it to unrelated seats.
     prior_by_employee = handover.by_employee if handover else {item.employee_id: item for item in retyped}
+    if prior_trucks:
+        prior_by_employee.update(prior_trucks)
     watch_terms = {
         slot.pk: _crew_watch_terms(slot, watch_scope=watch_scope, current_assignments=current_role_assignments,
                                   previous_assignment=prior_by_employee.get(slot.employee_id),
@@ -1491,7 +1529,7 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             and source_slot is not None
             and assignment.employee_id not in reconfirmed
             and (
-                source_slot.pk in inherited
+                isolated_release or source_slot.pk in inherited
                 or preserve_unchanged and (
                     assignment.watch_period_id, assignment.planned_ends_at
                 ) == watch_terms[source_slot.pk]
@@ -1503,13 +1541,16 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
     assignments_to_close = [
         assignment
         for assignment in current_scope_assignments
-        if (not watch_scope or assignment.employee_id in
+        if (not isolated_release or assignment.status == AssignmentStatus.ACCEPTED)
+        and (not watch_scope or assignment.employee_id in
             (watch_scope[2] | {slot.employee_id for slot in slots if slot.pk not in inherited}))
         and (assignment.status == AssignmentStatus.PENDING
              or (assignment.equipment_id, assignment.shift_type, assignment.employee_id) not in unchanged_triples)
     ]
 
     assignments_to_close.extend(retyped)
+    if isolated_release and {a.pk for a in assignments_to_close} != isolated_release:
+        raise ValidationError('Состав самосвалов изменился. Обновите расстановку.', code='stale_baseline')
     for assignment in assignments_to_close:
         if assignment.status == AssignmentStatus.PENDING:
             assignment.status = AssignmentStatus.CANCELLED
@@ -1539,6 +1580,8 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
         if slot.employee_id
         and (slot.equipment_id, slot.shift_type, slot.employee_id) not in unchanged_triples
     ]
+    if isolated_release and new_assignments:
+        raise ValidationError('Найдены другие изменения самосвалов. Обновите расстановку.', code='stale_baseline')
     if (
         actor_access is not None
         and handover is None
@@ -1639,8 +1682,9 @@ def _publish_crew_plan_once(*, plan, expected_version, actor=None, actor_access=
             slots=[slot for slot in slots if slot.pk in published_slots],
             actor_access=actor_access,
         )
-    _prepare_crew_access(locked_plan, role, actor, inherited=inherited)
-    clear_assigned_reserves(work_date, active_targets if occupied_ids else set(), actor, effective_at=now)
+    if not isolated_release:
+        _prepare_crew_access(locked_plan, role, actor, inherited=inherited)
+        clear_assigned_reserves(work_date, active_targets if occupied_ids else set(), actor, effective_at=now)
     bump_operational_state(
         'CrewPlan:published',
         event_type='personnel_assignment_changed',
@@ -1663,12 +1707,13 @@ def validate_plan_crew_bookings(plan):
     validate_other_crew_bookings(plan, {pk for crew in people for pk in crew if pk})
 
 
-def publish_crew_plan(*, plan, expected_version, actor=None, actor_access=None, watch_scope=None):
+def publish_crew_plan(*, plan, expected_version, actor=None, actor_access=None, watch_scope=None, truck_moves=None):
     """Publish once; retain a controlled OUP-role review outside a rolled-back draft."""
     try:
         with transaction.atomic():
             published = _publish_crew_plan_once(
                 plan=plan, expected_version=expected_version, actor=actor, actor_access=actor_access, watch_scope=watch_scope,
+                truck_moves=truck_moves,
             )
             validate_plan_crew_bookings(published)
             return published

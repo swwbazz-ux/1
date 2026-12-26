@@ -1584,7 +1584,7 @@ class DeputyPlanningViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return response.json()['payload']
 
-    def test_tractor_picker_limits_factual_search_to_haul_and_cargo_drivers_of_this_watch(self):
+    def test_tractor_picker_includes_all_driver_titles_of_this_watch_but_not_office_staff(self):
         self._add_tractor()
         call_command('prepare_deputy_fleet', tractor_only=True)
 
@@ -1597,18 +1597,211 @@ class DeputyPlanningViewTests(TestCase):
         haul = person('Уряшев Тестовый', 'position_001')
         cargo = person('Условный Грузовой', 'position_003')
         legacy = person('Условный Водитель', title='Водитель автомобиля грузового')
-        excluded = [
-            person('Условный Табельщик', title='Табельщик'),
-            person('Условный Делопроизводитель', 'position_020', title='Водитель самосвала'),
-            person('Условный Слесарь', 'position_005'),
+        drivers = [
             person('Условный Легковой', 'position_007'),
             person('Условный Погрузчик', 'position_008'),
+            person('Условный Спецмашина', title='Водитель специального автомобиля'),
+            person('Условный Экспедитор', title='Водитель-экспедитор'),
+        ]
+        excluded = [
+            person('Условный Табельщик', title='Табельщик'),
+            person('Диспетчер с прежней специализацией', title='Диспетчер'),
+            person('Условный Делопроизводитель', 'position_020', title='Водитель самосвала'),
+            person('Условный Слесарь', 'position_005'),
+            person('Условный Офис', title='Инструктор водителей'),
             person('Условный Другой вахты', 'position_001', rotation='График №12 Бригада 1'),
         ]
+        Employee.objects.filter(pk=excluded[1].pk).update(
+            base_specialization=ProductionSpecialization.objects.get(code='haul_truck_driver'),
+        )
         data = self._tractor_picker()
         candidates = {p['id'] for p in data['factual_candidates'] + data['employees']}
         self.assertTrue({haul.pk, cargo.pk, legacy.pk} <= candidates)
+        self.assertTrue({p.pk for p in drivers} <= {p['id'] for p in data['factual_candidates']})
         self.assertFalse(candidates.intersection(p.pk for p in excluded))
+
+    def test_tractor_picker_can_find_a_driver_of_another_machine_without_freeing_his_seat(self):
+        self.truck_1.garage_number = '54'
+        self.truck_1.save(update_fields=['garage_number'])
+        self.original_assignment.shift_type = 'night'
+        self.original_assignment.save(update_fields=['shift_type'])
+        self.publish(self.create_draft())
+        self._add_tractor()
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        before = list(EquipmentAssignment.objects.order_by('pk').values())
+        data = self._tractor_picker()
+        self.assertNotIn(self.driver.pk, {p['id'] for p in data['employees']})
+        found = [p for p in data.get('booked_drivers', []) if p['id'] == self.driver.pk]
+        self.assertEqual(len(found), 1)
+        self.assertIn('54', found[0]['assigned_label'])
+        self.assertIn('ночь', found[0]['assigned_label'].casefold())
+        self.assertTrue(found[0]['truck_move'])
+        self.assertFalse(found[0]['busy'])
+        self.assertEqual(list(EquipmentAssignment.objects.order_by('pk').values()), before)
+
+    def _tractor_move(self, *, draft_only=False):
+        self.truck_1.garage_number = '54'
+        self.truck_1.save(update_fields=['garage_number'])
+        self.original_assignment.shift_type = 'night'
+        self.original_assignment.save(update_fields=['shift_type'])
+        if draft_only:
+            self.original_assignment.delete()
+            self.create_draft().slots.filter(equipment=self.truck_1, shift_type='night').update(employee=self.driver)
+        else:
+            self.publish(self.create_draft())
+        tractor = self._add_tractor()
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        data = self._tractor_picker()
+        person = next(p for p in data['booked_drivers'] if p['id'] == self.driver.pk)
+        return dict(plan_id=data['plan']['id'], expected_version=data['plan']['version'], equipment_id=tractor.pk,
+                    shift_type='night', position='primary', employee_id=self.driver.pk, truck_move=person['truck_move'])
+
+    def _tractor_post(self, body, *, publish=False, status=200):
+        response = self.client.post(reverse('deputy_mining_manager_' + ('publish' if publish else 'slot')),
+                                    body, content_type='application/json')
+        self.assertEqual(response.status_code, status, response.content[:500])
+        return response.json().get('payload')
+
+    def test_tractor_move_only_publishes_the_one_truck_release_and_target_after_confirmation(self):
+        body = self._tractor_move()
+        before = list(EquipmentAssignment.objects.order_by('pk').values())
+        data = self._tractor_post(body)
+        self.assertEqual(list(EquipmentAssignment.objects.order_by('pk').values()), before)
+        self.assertEqual(data['summary']['conflict_count'], 0)
+        self.assertEqual(data['plan']['truck_moves'], self._tractor_picker()['plan']['truck_moves'])
+        trucks = self.create_draft()
+        self.assertFalse(trucks.slots.filter(employee=self.driver).exists())
+        other, _ = self.create_employee_with_access(
+            'Другой Водитель', self.driver_role, phone='+79000000011', access_code='210002',
+            position='Водитель самосвала', rotation='График №12/1 Бригада 1',
+        )
+        trucks.slots.filter(equipment=self.truck_2, shift_type='day').update(employee=other)
+        self._tractor_post(dict(plan_id=trucks.pk, expected_version=trucks.version), publish=True, status=400)
+        publish = dict(plan_id=body['plan_id'], expected_version=data['plan']['version'])
+        self._tractor_post(publish, publish=True, status=409)
+        self.assertEqual(list(EquipmentAssignment.objects.order_by('pk').values()), before)
+        result = self._tractor_post(dict(publish, truck_moves=data['plan']['truck_moves']['token']), publish=True)
+        self.assertIsNone(result['plan']['truck_moves'])
+        live = EquipmentAssignment.objects.get(employee=self.driver, ended_at__isnull=True)
+        self.assertEqual((live.equipment_id, live.shift_type), (body['equipment_id'], 'night'))
+        previous = EquipmentAssignment.objects.get(employee=self.driver, equipment=self.truck_1,
+                                                   status=AssignmentStatus.ACCEPTED, ended_at=live.accepted_at)
+        self.assertEqual(previous.ended_at, live.accepted_at)
+        self.assertFalse(EquipmentAssignment.objects.filter(employee=other).exists())
+        self.assertTrue(self.create_draft().slots.filter(employee=other, equipment=self.truck_2, shift_type='day').exists())
+        self.assertEqual(CrewPlanSlot.objects.filter(plan__status='published', employee=self.driver).count(), 1)
+
+    def test_tractor_move_cancel_restores_truck_draft_and_never_touches_live_assignments(self):
+        body = self._tractor_move()
+        before = list(EquipmentAssignment.objects.order_by('pk').values())
+        self._tractor_post(dict(body, truck_move='stale'), status=409)
+        self.assertTrue(self.create_draft().slots.filter(employee=self.driver).exists())
+        data = self._tractor_post(body)
+        body.pop('truck_move')
+        result = self._tractor_post(dict(body, employee_id=None, expected_version=data['plan']['version']))
+        self.assertIsNone(result['plan']['truck_moves'])
+        self.assertTrue(self.create_draft().slots.filter(employee=self.driver, shift_type='night').exists())
+        self.assertEqual(list(EquipmentAssignment.objects.order_by('pk').values()), before)
+
+    def test_tractor_move_from_unpublished_truck_seat_has_no_live_side_effect(self):
+        body = self._tractor_move(draft_only=True)
+        data = self._tractor_post(body)
+        self.assertFalse(self.create_draft().slots.filter(employee=self.driver).exists())
+        self.assertFalse(EquipmentAssignment.objects.exists())
+        self._tractor_post(dict(plan_id=body['plan_id'], expected_version=data['plan']['version'],
+                                truck_moves=data['plan']['truck_moves']['token']), publish=True)
+        self.assertEqual(EquipmentAssignment.objects.get().equipment_id, body['equipment_id'])
+        self.assertFalse(CrewPlan.objects.filter(role=self.driver_role, status='published').exists())
+
+    def test_tractor_move_keeps_open_shift_and_changes_next_assignment_only_after_publication(self):
+        from .services import get_field_assignment
+
+        body = self._tractor_move()
+        shift = EmployeeShift.objects.create(
+            employee=self.driver, equipment=self.truck_1, shift_type='night', opened_at=timezone.now(),
+            opened_by=self.driver,
+        )
+        attached = EquipmentAssignment.objects.create(
+            employee=self.driver, equipment=self.truck_1, role=self.driver_role, shift_type='night',
+            shift=shift, status=AssignmentStatus.ACCEPTED, assigned_by=self.deputy,
+        )
+        before = EmployeeShift.objects.values().get(pk=shift.pk), EquipmentAssignment.objects.values().get(pk=attached.pk)
+        data = self._tractor_post(body)
+        self.assertEqual(get_field_assignment(self.driver, 'driver').equipment_id, self.truck_1.pk)
+        self._tractor_post(dict(plan_id=body['plan_id'], expected_version=data['plan']['version'],
+                                truck_moves=data['plan']['truck_moves']['token']), publish=True)
+        current = get_field_assignment(self.driver, 'driver')
+        self.assertEqual((current.equipment_id, current.shift_type), (body['equipment_id'], 'night'))
+        self.assertEqual(before, (EmployeeShift.objects.values().get(pk=shift.pk),
+                                  EquipmentAssignment.objects.values().get(pk=attached.pk)))
+
+    def test_tractor_move_rechecks_role_and_source_draft_at_confirmation(self):
+        body = self._tractor_move()
+        self._tractor_post(dict(body, position='secondary'), status=400)
+        self._tractor_post(dict(body, factual=True), status=400)
+        trucks = self.create_draft()
+        trucks.version += 1
+        trucks.save(update_fields=['version'])
+        self._tractor_post(body, status=409)
+        self.assertTrue(trucks.slots.filter(employee=self.driver).exists())
+
+    def test_tractor_move_rechecks_extension_at_confirmation_and_publication(self):
+        people = self.create_watch_roster()
+        person = people['Продление']
+        set_active_equipment_assignment(employee=person, role=self.driver_role, equipment=self.truck_2,
+                                        shift_type='night', assigned_by=self.deputy)
+        trucks = self.create_draft()
+        tractor = self._add_tractor()
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        data = self._tractor_picker()
+        token = next(p['truck_move'] for p in data['booked_drivers'] if p['id'] == person.pk)
+        body = dict(plan_id=data['plan']['id'], expected_version=data['plan']['version'], equipment_id=tractor.pk,
+                    shift_type='night', employee_id=person.pk, truck_move=token)
+        extension = WatchExtensionCase.objects.filter(response__employee=person)
+        extension.update(decision_status='rejected')
+        self.assertFalse(any(p['id'] == person.pk for p in self._tractor_picker()['booked_drivers']))
+        self._tractor_post(body, status=400)
+        self.assertTrue(trucks.slots.filter(employee=person).exists())
+        extension.update(decision_status='approved')
+        data = self._tractor_post(body)
+        extension.update(decision_status='rejected')
+        self._tractor_post(dict(plan_id=body['plan_id'], expected_version=data['plan']['version'],
+                                truck_moves=data['plan']['truck_moves']['token']), publish=True, status=400)
+        self.assertEqual(get_active_equipment_assignment(person, 'driver').equipment_id, self.truck_2.pk)
+
+    def test_tractor_publication_failure_rolls_back_both_categories(self):
+        body = self._tractor_move()
+        data = self._tractor_post(body)
+        before = list(EquipmentAssignment.objects.order_by('pk').values())
+        plans = list(CrewPlan.objects.order_by('pk').values())
+        # A late directory change fails tractor validation after the truck revision was prepared.
+        Equipment.objects.filter(pk=body['equipment_id']).update(is_active=False)
+        self._tractor_post(dict(plan_id=body['plan_id'], expected_version=data['plan']['version'],
+                                truck_moves=data['plan']['truck_moves']['token']), publish=True, status=409)
+        self.assertEqual(list(EquipmentAssignment.objects.order_by('pk').values()), before)
+        self.assertEqual(list(CrewPlan.objects.order_by('pk').values()), plans)
+        self.assertTrue(CrewPlanSlot.objects.filter(plan_id=body['plan_id'], employee=self.driver).exists())
+
+    def test_tractor_move_preserves_other_bindings_and_works_before_truck_tab_was_opened(self):
+        other, _ = self.create_employee_with_access(
+            'Другой Водитель', self.driver_role, phone='+79000000592', access_code='210592',
+            position='Водитель самосвала',
+        )
+        other_binding, _ = set_active_equipment_assignment(
+            employee=other, role=self.driver_role, equipment=self.truck_2, shift_type='day', assigned_by=self.deputy,
+        )
+        before = EquipmentAssignment.objects.values().get(pk=other_binding.pk)
+        tractor = self._add_tractor()
+        call_command('prepare_deputy_fleet', tractor_only=True)
+        data = self._tractor_picker()
+        self.assertFalse(CrewPlan.objects.filter(role=self.driver_role).exists())
+        person = next(p for p in data['booked_drivers'] if p['id'] == self.driver.pk)
+        data = self._tractor_post(dict(plan_id=data['plan']['id'], expected_version=data['plan']['version'],
+                                       equipment_id=tractor.pk, shift_type='night', employee_id=self.driver.pk,
+                                       truck_move=person['truck_move']))
+        self._tractor_post(dict(plan_id=data['plan']['id'], expected_version=data['plan']['version'],
+                                truck_moves=data['plan']['truck_moves']['token']), publish=True)
+        self.assertEqual(before, EquipmentAssignment.objects.values().get(pk=other_binding.pk))
 
     def test_retyped_haul_driver_is_a_regular_tractor_driver_and_keeps_profile_on_save(self):
         trucks, plan = self._retype_assigned_truck()

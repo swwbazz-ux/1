@@ -55,6 +55,7 @@
         payload.categories = Array.isArray(payload.categories) ? payload.categories : [];
         payload.employees = Array.isArray(payload.employees) ? payload.employees : [];
         payload.factual_candidates = Array.isArray(payload.factual_candidates) ? payload.factual_candidates : [];
+        payload.booked_drivers = Array.isArray(payload.booked_drivers) ? payload.booked_drivers : [];
         payload.employees.forEach(function (employee) {
             employee.eligible_positions = Array.isArray(employee.eligible_positions)
                 ? employee.eligible_positions
@@ -780,6 +781,9 @@
     function seatBlockReason(choice, target) {
         var employee = choice.employee;
         var occupant = seatOccupant(target);
+        if (target.position === "primary" && target.slot.truck_origin) {
+            return "Сначала отмените пересадку на тягач.";
+        }
         if (occupant && occupant.id && textValue(occupant.id) === textValue(employee.id)) {
             return "Сотрудник уже на этом месте.";
         }
@@ -1004,6 +1008,10 @@
         var action = seatVerb(choice, target);
         var source = sourceForEmployee(employee);
         source.move_reported = Boolean(employee.reported);
+        if (employee.truck_move) {
+            source.truck_move = employee.truck_move;
+            action = "Пересадить";
+        }
         if (target.position === "primary" && target.slot.employee?.id && !choice.factual
                 && !choice.specializationId && availableReserve(employee) && currentWatchBoard()) {
             source.replace_person = target.slot.employee.id;
@@ -1018,11 +1026,14 @@
             saveSlot(target.row, target.slot, employee.id, source, target.position, choice.factual,
                 choice.specializationId, employeeName(employee) + " → " + seatLabel(target));
         }
-        if (!occupant && !phone?.active && !choice.factual) {
+        if (!occupant && !phone?.active && !choice.factual && !source.truck_move) {
             commit();
             return;
         }
-        var outcomes = [{ employee: employee, destination: seatLabel(target) }];
+        var destination = source.truck_move ? employee.assigned_label + " → тягач №" + target.row.equipment.label
+            + (target.slot.shift_type === "night" ? ", ночь" : ", день")
+            : seatLabel(target);
+        var outcomes = [{ employee: employee, destination: destination }];
         if (occupant) {
             var displacedDestination = action === "Поменять местами" ? seatLabel(choice.source)
                 : (occupant.reported ? "Запись о фактическом составе будет снята."
@@ -1036,12 +1047,14 @@
     function requestSeatRemoval(target, choice) {
         var occupant = seatOccupant(target);
         if (!planEditable() || saving || !occupant) return;
-        showSeatConfirmation("Снять с техники?", [
-            { employee: occupant, destination: seatLabel(target) + " — место освободится." }
-        ], "Снять с техники", function () {
+        var origin = target.position === "primary" && target.slot.truck_origin;
+        showSeatConfirmation(origin ? "Отменить пересадку?" : "Снять с техники?", [
+            { employee: occupant, destination: origin ? "Вернётся в черновике на прежнее место · " + origin
+                : seatLabel(target) + " — место освободится." }
+        ], origin ? "Вернуть на самосвал" : "Снять с техники", function () {
             setActiveEquipmentRow(target.row);
             saveSlot(target.row, target.slot, null, null, target.position, false, null,
-                employeeName(occupant) + " — назначение снято.");
+                employeeName(occupant) + (origin ? " — пересадка отменена." : " — назначение снято."));
         }, choice);
     }
 
@@ -1872,10 +1885,17 @@
     function renderCandidatePicker() {
         if (!candidateList || !currentSlot) return;
         var query = normalizeSearch(candidateSearchInput && candidateSearchInput.value);
-        var visibleEmployees = candidateEmployees.filter(employeeMatchesBrigade);
+        var tractorSearch = query && currentSlot.position === "primary" && state.role.code === "crew_tractor";
+        var matchesScope = tractorSearch ? inDeputyRoster : employeeMatchesBrigade;
+        var visibleEmployees = candidateEmployees.filter(matchesScope);
         var reserves = new Set(visibleEmployees.filter(availableReserve));
+        if (tractorSearch) {
+            state.booked_drivers.filter(matchesScope).forEach(function (employee) {
+                visibleEmployees.push(employee);
+            });
+        }
         var factualOnly = new Set();
-        state.factual_candidates.filter(employeeMatchesBrigade).forEach(function (employee) {
+        state.factual_candidates.filter(matchesScope).forEach(function (employee) {
             if (choicesForCrewPosition(employee, currentSlot.position).length) {
                 visibleEmployees.push(employee);
             } else if (currentSlot.position === "primary") {
@@ -1900,7 +1920,7 @@
         candidates.forEach(function (employee) {
             var button = createElement("button", "deputy-candidate");
             button.type = "button";
-            button.disabled = Boolean(employee.disabled || employee.busy);
+            button.disabled = Boolean(employee.disabled || employee.busy || (employee.truck_move && seatOccupant(currentSlot)));
             button.appendChild(createAvatar(employee, false));
             var main = createElement("span", "deputy-employee-main");
             main.appendChild(createElement("strong", "", employeeName(employee)));
@@ -1918,7 +1938,15 @@
                 main.appendChild(createElement("small", "deputy-candidate-issue", employee.specialization_issue));
             }
             button.appendChild(main);
-            if (factual && !button.disabled) {
+            if (employee.truck_move && !button.disabled) {
+                button.appendChild(createElement("span", "deputy-factual-action", "Пересадить"));
+            } else if (employee.truck_move) {
+                main.appendChild(createElement("small", "deputy-candidate-issue",
+                    "Для пересадки выберите свободное место на тягаче."));
+            } else if (employee.busy && employee.assigned_label) {
+                main.appendChild(createElement("small", "deputy-candidate-issue",
+                    "Сначала освободите прежнее место."));
+            } else if (factual && !button.disabled) {
                 button.appendChild(createElement("span", "deputy-factual-action", "В расстановку"));
             } else if (!choices.length) {
                 button.appendChild(createPresenceBadge(employee));
@@ -1991,6 +2019,7 @@
                 ].forEach(function (assignment) {
                     var assigned = candidateSlot[assignment.key];
                     if (!assigned || !employeeCanFillPosition(assigned, position)) return;
+                    if (assignment.position === "primary" && candidateSlot.truck_origin) return;
                     var assignedEmployee = Object.assign({}, assigned, {
                         source_equipment_id: candidateRow.equipment && candidateRow.equipment.id,
                         source_shift_type: candidateSlot.shift_type,
@@ -2101,6 +2130,10 @@
         seatTargets.set(button, target);
         function actOnSeat() {
             if (!pickedSeat) {
+                if (!isSecondary && slot.truck_origin) {
+                    requestSeatRemoval(target);
+                    return;
+                }
                 openCandidatePicker(row, slot, position);
                 return;
             }
@@ -2166,7 +2199,8 @@
                     source_shift_type: slot.shift_type,
                     source_position: position
                 }) : null;
-            if (moveEmployee) bindDragSource(button, moveEmployee);
+            var stagedMove = !isSecondary && slot.truck_origin;
+            if (moveEmployee && !stagedMove) bindDragSource(button, moveEmployee);
             if (employee) {
                 var equipmentLabel = [row.equipment.type_label, row.equipment.label].filter(Boolean).join(" ");
                 var assignmentLabel = [equipmentLabel, slot.label, positionLabel].filter(Boolean).join(" · ");
@@ -2175,8 +2209,8 @@
             if (planEditable()) {
                 var controls = createElement("div", "deputy-slot-controls");
                 if (button.draggable) controls.appendChild(createSeatChoice(moveEmployee, "Пересадить", "deputy-slot-move"));
-                target.actionLabel = "Заменить";
-                target.actionDescription = "Заменить сотрудника · " + seatLabel(target);
+                target.actionLabel = stagedMove ? "Отменить" : "Заменить";
+                target.actionDescription = (stagedMove ? "Отменить пересадку" : "Заменить сотрудника") + " · " + seatLabel(target);
                 var editButton = createElement("button", "deputy-slot-edit deputy-slot-action", target.actionLabel);
                 editButton.type = "button";
                 editButton.setAttribute("aria-label", target.actionDescription);
@@ -2440,6 +2474,7 @@
         if (allowFactual) body.factual = true;
         if (specializationId) body.specialization_id = specializationId;
         if (source && source.move_reported) body.move_reported = true;
+        if (source?.truck_move) body.truck_move = source.truck_move;
         if (source && source.source_equipment_id) body.source_equipment_id = source.source_equipment_id;
         if (source && source.source_shift_type) body.source_shift_type = source.source_shift_type;
         if (source?.replace_person) {
@@ -2701,7 +2736,14 @@
         var unfilled = Number(state.summary.unfilled_count || 0);
         var watch = state.plan.watch_publication;
         if (publishTitle) publishTitle.textContent = watch ? "Опубликовать расстановку на вахту?" : "Опубликовать расстановку?";
-        if (publishSummary && watch) {
+        if (publishSummary && state.plan.truck_moves) {
+            publishSummary.textContent = "Тягачи · " + state.plan.work_date_label + " · свободных мест " + unfilled;
+            state.plan.truck_moves.labels.forEach(function (label) {
+                publishSummary.appendChild(createElement("span", "deputy-seat-outcome", label));
+            });
+            publishSummary.appendChild(createElement("span", "", "Другие правки самосвалов останутся в черновике."
+                + " Проверим доступы водителей. Блокировки сохранятся."));
+        } else if (publishSummary && watch) {
             publishSummary.textContent = watch.label + " · " + watch.categories
                 + ". Назначения действуют с учётом дат каждого сотрудника.";
         } else if (publishSummary) {
@@ -2712,7 +2754,7 @@
                 ? "Останутся незаполненные слоты: " + unfilled + ". Карточки сотрудников будут обновлены по текущей расстановке."
                 : "После публикации назначения и карточки сотрудников будут обновлены.");
         }
-        if (publishSummary && (watch || ["driver", "crew_tractor", "excavator_operator"].includes(state.role.code))) {
+        if (publishSummary && !state.plan.truck_moves && (watch || ["driver", "crew_tractor", "excavator_operator"].includes(state.role.code))) {
             publishSummary.textContent += crewAccessNotice();
         }
         openDialog(publishDialog);
@@ -2798,7 +2840,8 @@
             var payload = await postJson(state.endpoints.publish, {
                 plan_id: state.plan.id,
                 expected_version: state.plan.version,
-                watch_versions: state.plan.watch_publication?.versions
+                watch_versions: state.plan.watch_publication?.versions,
+                truck_moves: state.plan.truck_moves?.token
             });
             if (payload.placement_redirect) {
                 location.assign(payload.placement_redirect);

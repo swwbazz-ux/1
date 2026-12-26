@@ -64,7 +64,8 @@ from .housing_crew import (
     housing_roster, housing_roster_with_extensions, housing_crew_url, housing_watch_preview,
     transfer_housing_watch,
 )
-from .deputy_scope import ALL_BRIGADES, _deputy_brigades, _deputy_extensions, _in_deputy_roster
+from .deputy_scope import ALL_BRIGADES, _deputy_brigades, _deputy_extensions, _in_deputy_roster, validate_current_roster
+from .tractor_transfer import move_options, move_summary, pending_moves
 from .crew_excel_import import (
     CREW_EXPORT_HEADERS,
     CREW_EXPORT_TYPES,
@@ -676,24 +677,19 @@ def _crew_excel_type(role_code, equipment):
     return CREW_TRUCK_TYPES['belaz' if belaz else 'nhl']
 
 
-def _tractor_driver_candidates(candidates):
-    """Keep factual placement open to haul and cargo drivers, independently of app access."""
-    haul_drivers = eligible_crew_employee_ids('driver')
+def _tractor_driver_candidates(candidates, haul_drivers):
+    """The personnel title controls factual search, not an app access or a frozen list of codes."""
     for employee in candidates:
-        position = employee.personnel_position
-        if position:
-            if position.code in {'position_001', 'position_003'} or employee.pk in haul_drivers:
-                yield employee
+        if employee.is_protected:
             continue
-        # Older employee cards can have only a text position or a driver role.
-        title = ' '.join(employee.position.casefold().split())
-        if title:
-            if title.startswith(('водитель автомобиля грузового', 'водитель грузового автомобиля',
-                                 'водитель автомобиля, занятый на транспортировании горной массы',
-                                 'водитель самосвала', 'водитель белаз', 'водитель тягача')):
-                yield employee
-        elif employee.pk in haul_drivers or (
-            employee.base_specialization and employee.base_specialization.code == 'haul_truck_driver'
+        position = employee.personnel_position
+        title = (position.name if position else employee.position or '').strip().casefold()
+        if re.match(r'^водитель\b', title):
+            yield employee
+        elif not position and not title and (
+            employee.pk in haul_drivers or (
+                employee.base_specialization and employee.base_specialization.code == 'haul_truck_driver'
+            )
         ):
             yield employee
 
@@ -791,6 +787,9 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
     secondary_kind = SECONDARY_SEATS.get(plan.role.code)
     secondary_position_label = SECONDARY_LABELS.get(secondary_kind, '')
     other_bookings = {} if plan.status == CrewPlanStatus.SUPERSEDED else crew_bookings_on_other_equipment(plan)
+    moves = pending_moves(plan) if not housing and not for_export and not watch_read_only else {}
+    for pk in moves:
+        other_bookings.pop(pk, None)
     other_role_assignment_employee_ids = set(other_bookings)
     today = production_work_date()
     watch_publication = watch_publication_context(plan, draft=project) if project else None
@@ -806,6 +805,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
     if for_export or watch_read_only:
         editable = False
     eligible_employees = []
+    booked_drivers = []
     transfer_candidates = []
     factual_candidates = []
     transfer_specializations = []
@@ -854,7 +854,18 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
                 if employee.pk not in assigned_employee_ids and employee.pk not in other_bookings
             ]
             if plan.role.code == 'crew_tractor':
-                factual_candidates = list(_tractor_driver_candidates(factual_candidates))
+                eligible_employees = list(_tractor_driver_candidates(eligible_employees, eligible_employee_ids))
+                factual_candidates = list(_tractor_driver_candidates(factual_candidates, eligible_employee_ids))
+                # Only expose these on a name search. A driver already on a truck
+                # must never be treated as free or added to the drag-and-drop pool.
+                booked_drivers = list(_tractor_driver_candidates(
+                    Employee.objects.filter(
+                        Employee.work_eligibility_q(plan.work_date),
+                        pk__in=other_role_assignment_employee_ids - assigned_employee_ids - blocked_employee_ids,
+                        is_active=True, status=Employee.Status.ACTIVE,
+                    ).select_related('personnel_position', 'base_specialization').order_by('full_name', 'pk'),
+                    eligible_employee_ids,
+                ))
         current_watch_periods = list(
             WatchPeriod.objects.filter(
                 is_active=True,
@@ -872,6 +883,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
         payload_employee_ids.update(all_eligible_employee_ids)
     payload_employee_ids.update(employee.id for employee in transfer_candidates)
     payload_employee_ids.update(employee.id for employee in factual_candidates)
+    payload_employee_ids.update(employee.pk for employee in booked_drivers)
     if not housing and deputy and not for_export and not returning:
         # A visitor sees the same extension badges as the receiving deputy.
         leader = seat_holder(watches.current_seat) if watch_read_only else deputy
@@ -883,6 +895,8 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
                               if _in_deputy_roster(employee, brigades, extensions, profiles)]
         transfer_candidates = [employee for employee in transfer_candidates if _in_deputy_roster(employee, brigades, extensions, profiles)]
         factual_candidates = [employee for employee in factual_candidates if _in_deputy_roster(employee, brigades, extensions, profiles)]
+        booked_drivers = [employee for employee in booked_drivers if _in_deputy_roster(employee, brigades, extensions, profiles)]
+    truck_options = move_options(plan, {p.pk for p in booked_drivers} & eligible_employee_ids) if booked_drivers else {}
     visible_ids = assigned_employee_ids | {employee.pk for employee in eligible_employees}
     presence_by_employee = {} if for_export else application_presence_by_employee_ids(visible_ids)
     reported_employees = {
@@ -1031,6 +1045,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
                 'shift_type': shift_type,
                 'label': 'Первая смена' if shift_type == WorkShiftType.SHIFT_1 else 'Вторая смена',
                 'time_label': 'по расстановке',
+                'truck_origin': moves[slot.employee_id][1].old_value if slot.employee_id in moves else '',
                 'employee': _employee_payload(
                     slot.employee,
                     brigades=brigades, profiles=profiles, newcomers=newcomers,
@@ -1141,6 +1156,7 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
             'editable': bool(editable),
             'watch_read_only': watch_read_only,
             'watch_publication': watch_publication,
+            'truck_moves': move_summary(plan, moves),
             'housing_preparation': housing.pk if housing else None,
             'unconfirmed': sorted((visible_ids & member_ids) - confirmed) if housing else [],
             'arrival_revision': housing.revision if housing else None,
@@ -1197,6 +1213,19 @@ def build_crew_plan_payload(plan, *, deputy=None, for_export=False, include_cont
             for employee in eligible_employees
         ],
         'other_watch_employees': [],
+        'booked_drivers': [
+            {
+                'id': employee.pk,
+                'full_name': employee.full_name,
+                'brigade_code': _employee_brigade_code(employee, profiles),
+                'in_deputy_watch': _in_deputy_roster(employee, brigades, (), profiles),
+                'assigned_label': other_bookings[employee.pk].replace('первая смена', 'день').replace('вторая смена', 'ночь'),
+                'busy': employee.pk not in truck_options,
+                **truck_options.get(employee.pk, {}),
+                **_extension_badge_payload(extensions.get(employee.pk)),
+            }
+            for employee in booked_drivers
+        ],
         'factual_candidates': [
             {
                 'id': employee.pk,
@@ -2143,15 +2172,7 @@ def deputy_mining_manager_slot_view(request):
             require_current_crew(access.employee, project=watch, work_date=plan.work_date)
 
         def validate_new_employee(candidate, work_date):
-            scope = _deputy_brigades(access.employee)
-            if scope == ALL_BRIGADES:
-                return
-            profiles = watch_profiles_on_date(work_date, [candidate.pk])
-            if _in_deputy_roster(candidate, scope, (), profiles):
-                return
-            extensions = _deputy_extensions(access.employee, work_date, employee_ids=[candidate.pk], include_clerk=True)
-            if not _in_deputy_roster(candidate, scope, extensions, profiles):
-                raise ValidationError('У сотрудника другой бригады нет согласованного продления на эту дату.')
+            validate_current_roster(access.employee, candidate, work_date)
 
         def update_slot(board=None):
             def validate_housing_employee(candidate, _work_date):
@@ -2168,6 +2189,7 @@ def deputy_mining_manager_slot_view(request):
                 actor=access.employee,
                 position=payload.get('position') or CREW_SLOT_POSITION_PRIMARY,
                 allow_factual=payload.get('factual') is True,
+                truck_move=payload.get('truck_move'),
                 validate_new_employee=validate,
                 reserve_replacement=(int(payload['replace_person']), payload.get('replace_date'))
                 if 'replace_person' in payload else None,
@@ -2275,6 +2297,7 @@ def deputy_mining_manager_publish_view(request):
         else:
             published_plan = publish_crew_plan(
                 plan=plan, expected_version=expected_version, actor=access.employee, actor_access=access,
+                truck_moves=payload.get('truck_moves'),
             )
         next_draft, _ = get_or_create_crew_draft(
             work_date=production_work_date(),

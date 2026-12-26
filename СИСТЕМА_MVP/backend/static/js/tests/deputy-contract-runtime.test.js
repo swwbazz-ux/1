@@ -1291,6 +1291,45 @@ test("stale, unavailable or mismatched reserve links never assign to a vacant or
     }
 });
 
+test("tractor search offers the truck driver's previous seat only by name, then asks before staging", async () => {
+    for (const phone of [undefined, phoneStub()]) {
+        for (const cancel of [true, false]) {
+            const payload = planningPayload();
+            payload.brigades = ["3", "4"];
+            payload.role.code = "crew_tractor";
+            payload.rows[0].equipment.label = "53";
+            payload.booked_drivers = [
+                {id: 102, full_name: "Ширяев К.В.", in_deputy_watch: true, assigned_label: "Самосвал №54, ночь",
+                    truck_move: "from-truck"},
+                {id: 103, full_name: "Ширяев А.А.", in_deputy_watch: false, assigned_label: "Самосвал №15, день"},
+            ];
+            const {board, candidates, confirmation, fetchCalls} = createDeputyRuntime({locked: false, phone, payload});
+            board.querySelector('[data-seat-key="night:primary"]').querySelector(".deputy-slot-action")
+                .dispatchEvent({type: "click"});
+            assert.equal(candidates.querySelectorAll(".deputy-candidate").length, 0);
+            const search = candidates.querySelector("[data-candidate-search]");
+            search.value = "ширяев";
+            search.dispatchEvent({type: "input"});
+            const results = candidates.querySelectorAll(".deputy-candidate");
+            assert.equal(results.length, 1);
+            assert.equal(results[0].querySelector(".deputy-factual-action").textContent, "Пересадить");
+            results[0].dispatchEvent({type: "click"});
+            assert.equal(confirmation.open, true);
+            assert.equal(fetchCalls.length, 0);
+            assert.match(confirmation.querySelector(".deputy-seat-outcome").querySelector("span").textContent,
+                /Самосвал №54, ночь → .*53/);
+            if (cancel) confirmation.querySelector("[data-seat-confirm-cancel]").dispatchEvent({type: "click"});
+            confirmation.querySelector("[data-seat-confirm-submit]").dispatchEvent({type: "click"});
+            await flushPromises();
+            assert.equal(fetchCalls.length, cancel ? 0 : 1);
+            if (!cancel) assert.deepEqual(JSON.parse(fetchCalls[0].init.body), {
+                plan_id: 7, expected_version: 1, equipment_id: 501, shift_type: "night",
+                employee_id: 102, position: "primary", truck_move: "from-truck",
+            });
+        }
+    }
+});
+
 function otherSpecializationPicker({phone, occupied = false, missing = false} = {}) {
     const payload = planningPayload({assigned: occupied});
     payload.brigades = ["3", "4"];
