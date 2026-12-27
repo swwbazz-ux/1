@@ -1,4 +1,4 @@
-/* Read-only production shift, scoped to the open dispatcher equipment card. */
+/* Production shift, scoped to the open dispatcher equipment card. */
 (function (global) {
     "use strict";
 
@@ -72,7 +72,7 @@
         return count + " " + ({one: "рейс", few: "рейса", many: "рейсов"}[form] || "рейса");
     }
 
-    function createDispatcherExcavatorReport(layer, compareTrips) {
+    function createDispatcherExcavatorReport(layer, compareTrips, editButton) {
         const panel = layer && layer.querySelector("[data-gd-excavator-shift]");
         if (!panel) return null;
         const field = name => panel.querySelector("[data-ex-" + name + "]");
@@ -99,7 +99,15 @@
             [planLink, "План водителя ›"]
         ].map(([node, truck]) => ({node, truck, excavator: node.textContent}));
 
-        function markDuration(row, trip) {
+        function decorateTrip(row, trip) {
+            const button = editButton && editButton(trip.trip_id);
+            if (button) {
+                const loaded = row.firstElementChild;
+                const line = document.createElement("span");
+                line.className = "gd-ex-trip-time";
+                line.append(button, ...loaded.childNodes);
+                loaded.append(line);
+            }
             if (!comparison || !comparison.below(trip)) return;
             const duration = row.lastElementChild;
             duration.className = "gd-trip-below-average";
@@ -150,7 +158,7 @@
                     const td = cell(row, value);
                     if (trips) td.dataset.label = labels[col];
                 });
-                if (trips) markDuration(row, trips[index]);
+                if (trips) decorateTrip(row, trips[index]);
             });
             field("list").hidden = !rows.length;
             field("list").scrollTop = field("list").scrollLeft = 0;
@@ -268,7 +276,7 @@
             report.trips.filter(trip => groupId(trip) === group.id).forEach(trip => {
                 const row = body.insertRow();
                 tripRow(trip, true).forEach(value => cell(row, value));
-                markDuration(row, trip);
+                decorateTrip(row, trip);
             });
             section.append(summary, table);
             return section;

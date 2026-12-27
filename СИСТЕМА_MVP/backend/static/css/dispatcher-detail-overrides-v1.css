@@ -1276,6 +1276,7 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-trip-toolba
     padding: 0;
 }
 
+.gd-ex-trip-time .gd-trip-icon-button svg,
 .gd-trip-workspace .gd-trip-icon-button svg,
 .gd-trip-workspace .gd-trip-disclosure svg {
     inline-size: 17px;
@@ -1336,6 +1337,10 @@ body.dispatcher-control-screen:not(.mining-master-mobile-screen) .gd-trip-toolba
 
 .gd-trip-workspace [data-gd-trip-history-message]:empty {
     display: none;
+}
+
+.gd-trip-workspace [data-gd-cancel-trip-form] {
+    scroll-margin-block-end: 48px;
 }
 
 .gd-trip-workspace .gd-detail-trip-history-list {
@@ -1828,6 +1833,25 @@ body.dispatcher-control-screen .has-truck-shift-report .gd-detail-hero-plan[hidd
 .gd-ex-grid td.is-empty { color: var(--gd-detail-muted); font-weight: 400; }
 .gd-ex-line td:nth-last-child(2) { background: color-mix(in srgb, var(--gd-green, #81bc44) 10%, transparent); }
 .gd-ex-grid button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.gd-ex-trip-time {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-variant-numeric: tabular-nums;
+}
+.gd-ex-shift .gd-ex-trip-time .gd-trip-icon-button {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 34px;
+    min-height: 34px;
+    padding: 0;
+    color: var(--gd-cyan, #20aaca);
+}
+.gd-ex-trip-time .gd-trip-icon-button:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    outline: 1px solid currentColor;
+}
 .gd-ex-line.is-expanded, .gd-ex-truck { background: color-mix(in srgb, var(--gd-cyan, #20aaca) 7%, transparent); }
 .gd-ex-truck { padding: 0 10px 6px; border-left: 3px solid var(--gd-cyan, #20aaca); }
 .gd-ex-truck > div { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 10px 5px; font-size: 13px; font-weight: 600; }

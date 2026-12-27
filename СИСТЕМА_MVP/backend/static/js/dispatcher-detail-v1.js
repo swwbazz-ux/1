@@ -300,7 +300,9 @@
         });
 
         var truckShiftPanel = document.querySelector("[data-gd-truck-shift]");
-        var shiftPanel = global.createDispatcherExcavatorReport && global.createDispatcherExcavatorReport(detailLayer, truckTripComparison);
+        var shiftPanel = global.createDispatcherExcavatorReport && global.createDispatcherExcavatorReport(
+            detailLayer, truckTripComparison, reportEditButton
+        );
         var detailShiftControls = document.querySelector("[data-gd-detail-shift-controls]");
 
         var truckDialog = truckShiftPanel && truckShiftPanel.querySelector("dialog");
@@ -792,6 +794,8 @@
             tripCorrectionVersion += 1;
             cancelTripForm.hidden = true;
             cancelTripForm.reset();
+            cancelTripForm.removeAttribute("data-dirty");
+            cancelTripForm.removeAttribute("data-stale");
             cancelTripForm.removeAttribute("data-editing");
             cancelTripForm.removeAttribute("action");
             cancelTripMessage.textContent = "";
@@ -816,6 +820,36 @@
             closeCancelTripForm();
             tripHistoryUrl = url;
             cancelTripToggle.hidden = !url || dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen();
+        }
+
+        function tripActionButton(id, edit, onClick) {
+            var button = document.createElement("button");
+            button.type = "button";
+            button.className = "gd-trip-icon-button" + (edit ? "" : " gd-trip-remove");
+            button.title = edit ? "Редактировать" : "Исключить из учёта";
+            button.setAttribute("aria-label", button.title + " · рейс № " + id);
+            button.append((edit ? tripEditIcon : tripRemoveIcon).content.cloneNode(true));
+            button.addEventListener("click", function () { onClick(button); });
+            return button;
+        }
+
+        function reportEditButton(id) {
+            if (!id || !cancelTripToggle || cancelTripToggle.hidden) return null;
+            return tripActionButton(id, true, function () {
+                if (!tripHistoryUrl || dispatcherRoleIsReadonly() || !dispatcherShiftIsOpen()) return;
+                if (shiftPanel.dialog.open) shiftPanel.dialog.close();
+                if (!cancelTripForm.hidden && cancelTripForm.hasAttribute("data-dirty")) {
+                    cancelTripForm.elements.reason.focus();
+                    cancelTripMessage.textContent = "Сначала сохраните исправление или вернитесь к списку.";
+                    return;
+                }
+                if (detailManualTripForm && !detailManualTripForm.hidden) {
+                    detailManualTripForm.elements.reason.focus();
+                    return;
+                }
+                closeCancelTripForm();
+                openTripHistory(id);
+            });
         }
 
         function tripHistoryRow(trip) {
@@ -845,23 +879,14 @@
             status.textContent = excluded ? "Исключён" : trip.status;
             status.title = trip.status;
             row.append(time, route, status);
-            if (trip.cancel_url) {
+            if (trip.edit_url || trip.cancel_url) {
                 var actions = document.createElement("div");
                 actions.className = "gd-detail-trip-history-actions";
                 [true, false].forEach(function (edit) {
-                    if (edit && !trip.edit_url) return;
-                    var button = document.createElement("button");
-                    button.type = "button";
-                    button.className = "gd-trip-icon-button" + (edit ? "" : " gd-trip-remove");
-                    var label = edit ? "Редактировать" : "Исключить из учёта";
-                    button.title = label;
-                    button.setAttribute("aria-label", label + " · рейс № " + trip.id);
-                    var icon = edit ? tripEditIcon : tripRemoveIcon;
-                    button.append(icon.content.cloneNode(true));
-                    button.addEventListener("click", function () {
+                    if (!(edit ? trip.edit_url : trip.cancel_url)) return;
+                    actions.append(tripActionButton(trip.id, edit, function (button) {
                         openTripCorrection(trip, edit, button);
-                    });
-                    actions.append(button);
+                    }));
                 });
                 row.append(actions);
             }
@@ -873,13 +898,13 @@
             tripCorrectionTrigger = trigger;
             cancelTripForm.setAttribute("action", edit ? trip.edit_url : trip.cancel_url);
             cancelTripForm.toggleAttribute("data-editing", edit);
-            cancelTripForm.elements.completed_marker.value = trip.completed_marker;
+            cancelTripForm.elements.completed_marker.value = trip.completed_marker || "";
             cancelTripForm.elements.edit_marker.value = trip.edit_marker || "";
             cancelTripForm.querySelector("[data-gd-trip-correction-title]").textContent = edit ? "Редактировать рейс" : "Исключить рейс из учёта";
             cancelTripForm.querySelector("[data-gd-trip-reason-label]").textContent = edit ? "Причина исправления" : "Причина исключения";
             cancelTripForm.querySelector("[data-gd-trip-remove-hint]").hidden = edit;
             cancelTripForm.querySelector("[data-gd-trip-edit-hint]").hidden = !edit;
-            cancelTripRoute.textContent = trip.time + " · " + trip.route + " · " + trip.rock + " · № " + trip.id;
+            cancelTripRoute.textContent = trip.time + " · " + trip.route + " · " + trip.rock + " · № " + trip.id + " · " + trip.status;
             var editFields = cancelTripForm.querySelector("[data-gd-trip-edit-fields]");
             editFields.hidden = editFields.disabled = !edit;
             if (edit) {
@@ -887,6 +912,10 @@
                     var field = cancelTripForm.elements[name + "_id"];
                     var current = trip[name];
                     var choices = tripEditOptions[name] || [];
+                    if (trip.bucket_point_ids && name === "dump_point") {
+                        choices = choices.filter(function (choice) { return trip.bucket_point_ids.includes(choice.id); });
+                    }
+                    if (trip.bucket_point_ids && name === "excavator") choices = [current];
                     field.replaceChildren();
                     choices.forEach(function (choice) {
                         appendDetailOption(field, choice.id, choice.label, choice.id === current.id);
@@ -901,14 +930,16 @@
             submit.textContent = edit ? "Сохранить" : "Исключить рейс";
             tripHistory.hidden = true;
             cancelTripForm.hidden = false;
+            cancelTripForm.scrollIntoView({block: "nearest"});
             (edit ? cancelTripForm.elements.excavator_id : cancelTripForm.elements.reason).focus();
         }
 
-        async function openTripHistory() {
+        async function openTripHistory(selectedId) {
             closeDetailManualTripForm();
             tripHistory.hidden = false;
             cancelTripToggle.setAttribute("aria-expanded", "true");
             tripHistoryMessage.textContent = "Загружаю рейсы…";
+            if (selectedId) tripHistory.scrollIntoView({block: "nearest"});
             var request = new AbortController();
             tripHistoryRequest = request;
             try {
@@ -921,6 +952,7 @@
                 tripEditOptions = result.edit_options || {};
                 var previousDate = "";
                 var rows = document.createDocumentFragment();
+                var selected, trigger;
                 result.trips.forEach(function (trip) {
                     var date = trip.time.slice(0, 5);
                     if (date !== previousDate) {
@@ -931,10 +963,17 @@
                         rows.append(dateLabel);
                         previousDate = date;
                     }
-                    rows.append(tripHistoryRow(trip));
+                    var row = tripHistoryRow(trip);
+                    rows.append(row);
+                    if (selectedId === trip.id && trip.edit_url) {
+                        selected = trip;
+                        trigger = row.querySelector("button");
+                    }
                 });
                 tripHistoryList.replaceChildren(rows);
                 tripHistoryMessage.textContent = result.trips.length ? "" : "Рейсов в текущей смене пока нет.";
+                if (selected) openTripCorrection(selected, true, trigger);
+                else if (selectedId) tripHistoryMessage.textContent = "Этот рейс уже недоступен для исправления.";
             } catch (error) {
                 if (!request.signal.aborted) tripHistoryMessage.textContent = "Не удалось загрузить рейсы. Закройте список и откройте его снова.";
             } finally {
@@ -943,6 +982,9 @@
         }
 
         if (cancelTripForm) {
+            cancelTripForm.addEventListener("input", function () {
+                cancelTripForm.setAttribute("data-dirty", "");
+            });
             cancelTripToggle.addEventListener("click", function () {
                 if (tripHistory.hidden && cancelTripForm.hidden) {
                     if (tripHistoryUrl) openTripHistory();
@@ -951,6 +993,12 @@
                 }
             });
             cancelTripBack.addEventListener("click", function () {
+                if (cancelTripForm.hasAttribute("data-stale")) {
+                    closeCancelTripForm();
+                    openTripHistory();
+                    cancelTripToggle.focus();
+                    return;
+                }
                 resetTripConfirmation();
                 tripHistory.hidden = false;
                 (tripCorrectionTrigger || cancelTripToggle).focus();
@@ -980,6 +1028,9 @@
                     });
                     var result = await response.json().catch(function () { return {}; });
                     if (!response.ok || !result.ok) {
+                        if (response.status === 409 && correctionVersion === tripCorrectionVersion) {
+                            cancelTripForm.setAttribute("data-stale", "");
+                        }
                         throw new Error(result.error || "Не удалось изменить рейс. Откройте карточку снова.");
                     }
                     if (correctionVersion === tripCorrectionVersion) closeEquipmentCard();

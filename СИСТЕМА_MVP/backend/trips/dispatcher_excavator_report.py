@@ -27,7 +27,8 @@ def _group_totals(trips, points, format_number):
     }
 
 
-def dispatcher_excavator_report(equipment, loads, *, plan, start, end, now, open_shifts, format_number):
+def dispatcher_excavator_report(equipment, loads, *, plan, start, end, now, open_shifts, format_number,
+                               include_trip_ids=False):
     # Берём те же погрузки, что и на плитке комплекса. Назначение самосвала
     # сегодня может быть уже другим, в том числе после свободного ковша.
     trips = (
@@ -44,26 +45,26 @@ def dispatcher_excavator_report(equipment, loads, *, plan, start, end, now, open
     )
     return excavator_report_from_trips(
         equipment, trips, plan=plan, start=start, end=end, now=now,
-        open_shifts=open_shifts, format_number=format_number,
+        open_shifts=open_shifts, format_number=format_number, include_trip_ids=include_trip_ids,
     )
 
 
 def excavator_report_from_trips(equipment, trips, *, plan, start, end, now, open_shifts, format_number,
-                                downtime_events=None):
+                                downtime_events=None, include_trip_ids=False):
     """Общий отчёт по уже отобранным рейсам одного экскаватора, от новых к старым."""
     return _equipment_report(
         equipment, trips, plan=plan, start=start, end=end, now=now, format_number=format_number,
-        open_shifts=open_shifts, downtime_events=downtime_events, for_truck=False,
+        open_shifts=open_shifts, downtime_events=downtime_events, for_truck=False, include_trip_ids=include_trip_ids,
     )
 
 
 def truck_report_from_trips(equipment, trips, *, plan, start, end, now, has_driver_shift, format_number,
-                            downtime_events=None, own_excavator_ids=None):
+                            downtime_events=None, own_excavator_ids=None, include_trip_ids=False):
     """На самосвале строки матрицы — комплексы, а факт плана считается по разгрузкам."""
     report = _equipment_report(
         equipment, trips, plan=plan, start=start, end=end, now=now, format_number=format_number,
         open_shifts={equipment.pk} if has_driver_shift else set(), downtime_events=downtime_events,
-        for_truck=True, own_excavator_ids=own_excavator_ids,
+        for_truck=True, own_excavator_ids=own_excavator_ids, include_trip_ids=include_trip_ids,
     )
     # В разрезе точек отдельно доступны все рейсы и только фактические разгрузки.
     completed = Counter(row['destination'] for row in report['trips'] if row['status_code'] == TripStatus.COMPLETED)
@@ -77,7 +78,7 @@ def truck_report_from_trips(equipment, trips, *, plan, start, end, now, has_driv
 
 
 def _equipment_report(equipment, trips, *, plan, start, end, now, format_number, open_shifts, downtime_events,
-                      for_truck, own_excavator_ids=None):
+                      for_truck, include_trip_ids, own_excavator_ids=None):
     groups = defaultdict(list)
     aliases = {}
     destinations = Counter()
@@ -117,6 +118,8 @@ def _equipment_report(equipment, trips, *, plan, start, end, now, format_number,
             'status': 'В пути' if moving else 'Разгружен' if done else 'Без подтверждения',
             'status_code': trip.status,
         }
+        if include_trip_ids:
+            row['trip_id'] = trip.pk
         if for_truck:
             if own_excavator_ids is not None and trip.excavator_id not in own_excavator_ids:
                 label = aliases.setdefault(trip.excavator_id, f'Сторонний {len(aliases) + 1}')

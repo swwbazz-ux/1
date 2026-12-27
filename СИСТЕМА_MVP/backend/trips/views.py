@@ -77,6 +77,7 @@ from shifts.services import (
     calculate_progress_from_snapshot_facts,
     calculate_truck_shift_progress_batch,
     close_excavator_shift,
+    equipment_is_excavator,
     equipment_is_truck,
     excavator_fuel_capacity_l,
     excavator_fuel_liters_from_percent,
@@ -219,6 +220,7 @@ from .dispatcher_shift_commands import (
 )
 from .dispatcher_trip_commands import (
     DISPATCHER_MANUAL_TRIP_MAX_COUNT,
+    dispatcher_load_scope,
     dispatcher_trip_edit_options,
     dispatcher_trip_history_payload,
     execute_dispatcher_cancel_trip as _execute_dispatcher_cancel_trip,
@@ -1712,7 +1714,7 @@ def dispatcher_manual_trip_payload(
     blocked_reason = ''
     if excavator_options is not None:
         if not truck_shift:
-            blocked_reason = 'У самосвала нет открытой смены водителя — рейс некому записать.'
+            blocked_reason = 'Для добавления рейса нужна открытая смена водителя.'
         elif not excavator_options:
             blocked_reason = 'Нет действующих экскаваторов для ручного рейса.'
     elif not excavator:
@@ -1847,6 +1849,7 @@ def build_dispatcher_dashboard_context(
     stable_complex_order=True,
     tablet_master=False,
     include_excavator_report=False,
+    include_trip_controls=False,
 ):
     active_trips_list = list(active_trips)
     pending_assignments_list = list(pending_assignments)
@@ -2076,10 +2079,7 @@ def build_dispatcher_dashboard_context(
     truck_equipment_ids = {truck.id for truck in trucks_list}
     excavator_equipment_ids = {excavator.id for excavator in excavators_list}
     inactive_truck_ids = truck_equipment_ids.difference(open_shift_by_equipment_id)
-    loaded_in_production_shift = (
-        Q(loaded_at__gte=production_shift_start, loaded_at__lt=production_shift_end)
-        | Q(loaded_at__isnull=True, created_at__gte=production_shift_start, created_at__lt=production_shift_end)
-    )
+    loaded_in_production_shift = dispatcher_load_scope(production_shift_start, production_shift_end)
     production_loads = Trip.objects.filter(loaded_in_production_shift)
     counted_loads = production_loads.exclude(status=TripStatus.CANCELLED)
     complex_shift_output = {
@@ -2240,6 +2240,7 @@ def build_dispatcher_dashboard_context(
                 **(complex_report or {}),
                 'excavator_shift': dispatcher_excavator_report(
                     equipment, counted_loads, plan=plan, start=production_shift_start, end=production_shift_end,
+                    include_trip_ids=include_trip_controls,
                     open_shifts=open_shift_by_equipment_id,
                     now=dashboard_now, format_number=format_dispatcher_plan_number,
                 ),
@@ -2267,6 +2268,7 @@ def build_dispatcher_dashboard_context(
             if include_excavator_report and not tablet_master and not is_mining_master_reporting_period:
                 return {'truck_shift': truck_report_from_trips(
                     equipment, trips, plan=plan, start=start, end=end, now=dashboard_now,
+                    include_trip_ids=include_trip_controls,
                     has_driver_shift=bool(shift), format_number=format_dispatcher_plan_number,
                     downtime_events=shifts_downtime_events[equipment.id]
                     if shift and shifts_downtime_events is not None else None,
@@ -2354,6 +2356,10 @@ def build_dispatcher_dashboard_context(
             scope = Q(truck_id=equipment.id) & (
                 Q(unloading_shift_id=equipment_shift.id) | Q(status__in=OPEN_TRIP_STATUSES)
             )
+            if include_trip_controls:
+                scope |= Q(truck_id=equipment.id, status=TripStatus.UNCONTROLLED) & (
+                    loaded_in_production_shift | dispatcher_load_scope(equipment_shift.opened_at, dashboard_now)
+                )
         else:
             scope = Q(loading_shift_id=equipment_shift.id) | Q(
                 excavator_id=equipment.id, status__in=OPEN_TRIP_STATUSES
@@ -3232,6 +3238,8 @@ def build_dispatcher_dashboard_context(
             shift=open_shift_by_equipment_id.get(equipment.id),
             details=details,
             shift_report=excavator_card_report(equipment, tile.get('plan')),
+            trip_history_url=reverse('dispatcher_excavator_trip_history', args=[equipment.pk])
+            if include_trip_controls else None,
             plan=tile.get('plan'),
             settings=dispatcher_excavator_settings(
                 equipment,
@@ -3285,6 +3293,8 @@ def build_dispatcher_dashboard_context(
             percent=card.get('percent', 0),
             details=details,
             shift_report=excavator_card_report(complex_excavator, card.get('plan'), complex_report),
+            trip_history_url=reverse('dispatcher_excavator_trip_history', args=[complex_excavator.pk])
+            if include_trip_controls else None,
             category='complex',
             plan=card.get('plan'),
             employee=equipment_employee,
@@ -7324,7 +7334,7 @@ def dispatcher_cancel_assignment_view(request, assignment_id):
 
 
 @require_GET
-def dispatcher_trip_history_view(request, equipment_id):
+def dispatcher_trip_history_view(request, equipment_id, *, for_excavator=False):
     access = (
         EmployeeAccess.objects.select_related('employee', 'role')
         .filter(pk=request.session.get('employee_access_id'), is_active=True).first()
@@ -7334,9 +7344,13 @@ def dispatcher_trip_history_view(request, equipment_id):
     ):
         return JsonResponse({'error': 'Доступ к рейсам ограничен.'}, status=403)
     equipment = Equipment.objects.select_related('equipment_type').filter(pk=equipment_id).first()
-    if not equipment or not equipment_is_truck(equipment):
+    if for_excavator and (not equipment or not equipment_is_excavator(equipment)):
+        return JsonResponse({'error': 'Экскаватор не найден.'}, status=404)
+    if not for_excavator and (not equipment or not equipment_is_truck(equipment)):
         return JsonResponse({'error': 'Самосвал не найден.'}, status=404)
-    trips = dispatcher_trip_history_payload(equipment_id, now=command_time(request))
+    trips = dispatcher_trip_history_payload(
+        equipment_id, now=command_time(request), access=access, for_excavator=for_excavator,
+    )
     return JsonResponse({'trips': trips, 'edit_options': dispatcher_trip_edit_options()})
 
 

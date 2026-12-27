@@ -91,6 +91,8 @@ urlpatterns = [
     path('dispatcher/shift/toggle/', dispatcher_toggle_shift_view, name='dispatcher_toggle_shift'),
     path('dispatcher/assignments/<int:assignment_id>/cancel/', dispatcher_cancel_assignment_view, name='dispatcher_cancel_assignment'),
     path('dispatcher/trucks/<int:equipment_id>/trip-history/', dispatcher_trip_history_view, name='dispatcher_trip_history'),
+    path('dispatcher/excavators/<int:equipment_id>/trip-history/', dispatcher_trip_history_view,
+         {'for_excavator': True}, name='dispatcher_excavator_trip_history'),
     path('dispatcher/trips/<int:trip_id>/cancel/', dispatcher_cancel_trip_view, name='dispatcher_cancel_trip'),
     path('dispatcher/trips/<int:trip_id>/edit/', dispatcher_edit_trip_view, name='dispatcher_edit_trip'),
     path('dispatcher/trips/<int:trip_id>/complete/', dispatcher_complete_trip_view, name='dispatcher_complete_trip'),

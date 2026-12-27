@@ -1861,6 +1861,8 @@ class DispatcherDowntimeControlTests(TestCase):
         with patch('django.utils.timezone.now', return_value=start + timedelta(hours=2)):
             card = self.excavator_detail(self.excavator)
         report = card['shift_report']['excavator_shift']
+        self.assertEqual(card['trip_history_url'], reverse('dispatcher_excavator_trip_history', args=[self.excavator.pk]))
+        self.assertEqual(len({row['trip_id'] for row in report['trips']}), 4)
         self.assertEqual(card['shift_output'], {'dispatched_count': 4, 'volume_m3': '182'})
         self.assertEqual(report['volume'], card['shift_output']['volume_m3'])
         self.assertEqual(len(report['trips']), 4)

@@ -592,6 +592,9 @@ class ContractorBoardTests(TestCase):
             )
             self.assertEqual(response.status_code, 200)
             internal = response.json()['card']
+            # Внутренние идентификаторы для карандаша остаются только у диспетчера.
+            rows = internal['shift_report']['truck_shift']['trips']
+            self.assertEqual({row.pop('trip_id') for row in rows}, {moving.pk, done.pk})
             for client, url in ((self.client, self.url), (self.admin_client, self.preview_url(self.org))):
                 for headers in ({}, {'X-Contractor-Board': 'refresh'}):
                     page = client.get(url, headers=headers)
