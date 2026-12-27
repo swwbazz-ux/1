@@ -3483,9 +3483,11 @@ def _dispatcher_grid_totals(filters):
     """Та же выборка, что в часовой сетке, без загрузки всех рейсов и построения таблицы."""
     day, shift = filters['date'], filters['shift_type']
     if shift:
-        period = shift_trip_filter(day, shift)
+        period = shift_trip_filter(day, shift, by_loading=True)
     else:
-        period = shift_trip_filter(day, ShiftType.DAY) | shift_trip_filter(day, ShiftType.NIGHT)
+        period = shift_trip_filter(day, ShiftType.DAY, by_loading=True) | shift_trip_filter(
+            day, ShiftType.NIGHT, by_loading=True,
+        )
     totals = Trip.objects.filter(period, status__in=GRID_STATUSES).aggregate(
         trips=Count('pk'), excavators=Count('excavator_id', distinct=True), volume=Sum('volume_m3'),
     )

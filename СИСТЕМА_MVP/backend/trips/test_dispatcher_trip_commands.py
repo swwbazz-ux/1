@@ -13,6 +13,8 @@ from core.models import OperationalStateEvent
 from core.production_time import production_shift_bounds, production_shift_context
 from references.models import DumpPoint, Equipment, EquipmentModel, EquipmentType, RockType, TruckCapacityRule
 from reports.dispatcher_shift_forms import build_excavation_rows, load_shift_trips, shift_meta
+from reports.hourly_grid import build_hourly_grid
+from reports.hourly_max import build_hourly_max
 from shifts.models import EmployeeShift
 from users.models import Employee, EmployeeAccess, Role
 
@@ -388,6 +390,59 @@ class DispatcherTripCommandTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertFalse(self.client.get(reverse('dispatcher_excavator_trip_history',
                                                 args=[self.excavator.pk])).json()['trips'])
+
+    def test_edit_from_both_cards_moves_one_passive_load_between_unstaffed_excavators_and_reports(self):
+        day = timezone.localdate()
+        start, end = production_shift_bounds(day, 'day')
+        now = start + timedelta(hours=3)
+        self.shift.opened_at = start
+        self.shift.save(update_fields=['opened_at'])
+        self.driver_shift.delete()
+        self.excavator.garage_number = '5'
+        self.excavator.save(update_fields=['garage_number'])
+        other = Equipment.objects.create(equipment_type=self.excavator.equipment_type, garage_number='8')
+        kkd = DumpPoint.objects.create(name='ККД')
+        trip = self.create_trip(status=TripStatus.UNCONTROLLED)
+        trip.loaded_at = now - timedelta(minutes=10)
+        trip.actual_dump_point = None
+        trip.driver_participation_recorded = True
+        trip.save()
+        truck = reverse('dispatcher_trip_history', args=[self.truck.pk])
+        first = reverse('dispatcher_excavator_trip_history', args=[self.excavator.pk])
+        second = reverse('dispatcher_excavator_trip_history', args=[other.pk])
+        with patch('django.utils.timezone.now', return_value=now):
+            for source, target, point, current, previous in (
+                (truck, other, kkd, second, first),
+                (second, self.excavator, self.dump_point, first, second),
+            ):
+                row, = self.client.get(source).json()['trips']
+                response = self.client.post(row['edit_url'], {
+                    'edit_marker': row['edit_marker'], 'reason': 'Исправлено по рации',
+                    'excavator_id': target.pk, 'dump_point_id': point.pk, 'rock_type_id': self.rock.pk,
+                })
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(self.client.get(previous).json()['trips'], [])
+                for url in (truck, current):
+                    item, = self.client.get(url).json()['trips']
+                    self.assertEqual((item['id'], item['excavator']['id'], item['dump_point']['id']),
+                                     (trip.pk, target.pk, point.pk))
+                grid = build_hourly_grid(day, 'day')
+                self.assertEqual((grid['trips'], grid['volume']), (1, 47))
+                active, = [r for r in grid['rows'] if r['trips']]
+                self.assertEqual((active['id'], list(active['points'])), (target.pk, [point.pk]))
+                page = self.client.get(reverse('dispatcher_shift_hourly_grid'), {
+                    'date': day.isoformat(), 'shift_type': 'day',
+                })
+                self.assertContains(page, '<b>Без подтверждения</b>')
+                self.assertNotContains(page, '<b>В пути</b>')
+                report = build_hourly_max(day, 'day', '6', now=end)
+                loaded, = [r for r in report['rows'] if r['actual']]
+                self.assertEqual((loaded['name'], loaded['points'], loaded['actual']),
+                                 (f'Экс№{target.garage_number}', point.name, '47'))
+        trip.refresh_from_db()
+        self.assertIsNone(trip.completed_at)
+        self.assertIsNone(trip.loading_shift_id)
+        self.assertEqual(trip.status, TripStatus.UNCONTROLLED)
 
     def test_change_source_and_rock_of_passive_load_does_not_move_the_truck(self):
         self.truck.model = EquipmentModel.objects.create(

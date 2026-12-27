@@ -65,7 +65,7 @@ def _hour_index(hours, moment):
 def build_hourly_grid(selected_date, shift_type, *, now=None):
     now = now or timezone.now()
     meta = shift_meta(selected_date, shift_type)
-    trips = load_shift_trips(selected_date, shift_type, statuses=GRID_STATUSES)
+    trips = load_shift_trips(selected_date, shift_type, statuses=GRID_STATUSES, by_loading=True)
 
     def hour_slot(start, end, outside):
         return {
@@ -99,9 +99,10 @@ def build_hourly_grid(selected_date, shift_type, *, now=None):
     # реально были рейсы, добавляем крайнюю колонку.
     outside_starts = set()
     for trip in trips:
-        if meta['start'] <= trip.created_at < meta['end']:
+        loaded_at = trip.loaded_at or trip.created_at
+        if meta['start'] <= loaded_at < meta['end']:
             continue
-        local = timezone.localtime(trip.created_at)
+        local = timezone.localtime(loaded_at)
         outside_starts.add(local.replace(minute=0, second=0, microsecond=0))
     for start in outside_starts:
         hours.append(hour_slot(start, start + timedelta(hours=1), True))
@@ -143,7 +144,7 @@ def build_hourly_grid(selected_date, shift_type, *, now=None):
             excavator_row(equipment)
 
     for trip in trips:
-        index = _hour_index(hours, trip.created_at)
+        index = _hour_index(hours, trip.loaded_at or trip.created_at)
         if index is None:
             continue
         row = excavator_row(trip.excavator)

@@ -283,7 +283,7 @@
 
         <section class="dispatcher-shift-source no-print">
             <div class="dispatcher-shift-source-head">
-                <div><span>Исходные данные</span><h2>Завершённые рейсы смены</h2></div>
+                <div><span>Исходные данные</span><h2>{% if report_kind == 'hourly' or report_kind == 'hourly_grid' %}Рейсы смены{% else %}Завершённые рейсы смены{% endif %}</h2></div>
                 <p>Корректировка меняет исходный рейс, поэтому все сменные отчёты пересчитаются одинаково.</p>
             </div>
             <div class="dispatcher-shift-source-list">
@@ -295,7 +295,10 @@
                             <span>{{ trip.rock_type }}</span>
                             <span>{{ trip.volume_m3|floatformat:"2g"|default:"нет объёма" }} м³</span>
                             <span>{{ trip.transport_distance_km|floatformat:"2g"|default:"нет плеча" }} км</span>
-                            {% if can_correct and trip.status == 'completed' %}<b>Корректировать</b>{% elif report_kind == 'hourly' or report_kind == 'hourly_grid' %}<b>В пути</b>{% endif %}
+                            {% if can_correct and trip.status == 'completed' %}<b>Корректировать</b>
+                            {% elif trip.status == 'uncontrolled' %}<b>Без подтверждения</b>
+                            {% elif trip.status == 'loaded_waiting_unload' %}<b>В пути</b>
+                            {% elif trip.status == 'completed' %}<b>Разгружен</b>{% endif %}
                         </summary>
                         {% if can_correct and trip.status == 'completed' %}
                             <form method="post" class="dispatcher-shift-correction-form">
@@ -318,11 +321,13 @@
                                 <label class="is-wide is-required"><span>Причина корректировки</span><input name="correction_reason" maxlength="255" required placeholder="Например: уточнено по сводке горного мастера"></label>
                                 <div class="dispatcher-shift-correction-actions"><button type="submit">Сохранить и пересчитать отчёт</button></div>
                             </form>
+                        {% elif can_correct and access.role.code == 'dispatcher' %}
+                            <p class="dispatcher-shift-readonly-note">Чтобы исправить рейс, откройте его по карандашу в карточке самосвала или экскаватора на пульте.</p>
                         {% else %}
-                            <p class="dispatcher-shift-readonly-note">Для роли руководителя отчёт доступен только для просмотра, выгрузки и печати.</p>
+                            <p class="dispatcher-shift-readonly-note">Отчёт доступен для просмотра, выгрузки и печати.</p>
                         {% endif %}
                     </details>
-                {% empty %}<p class="dispatcher-empty-note">В выбранной смене нет завершённых рейсов.</p>{% endfor %}
+                {% empty %}<p class="dispatcher-empty-note">{% if report_kind == 'hourly' or report_kind == 'hourly_grid' %}В выбранной смене нет рейсов.{% else %}В выбранной смене нет завершённых рейсов.{% endif %}</p>{% endfor %}
             </div>
         </section>
         {% endif %}

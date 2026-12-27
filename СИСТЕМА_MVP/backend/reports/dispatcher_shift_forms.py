@@ -58,28 +58,33 @@ def shift_meta(selected_date, shift_type):
     }
 
 
-def shift_trip_filter(selected_date, shift_type):
+def shift_trip_filter(selected_date, shift_type, *, by_loading=False):
     shift_start, shift_end = production_shift_bounds(selected_date, shift_type)
     assigned_start, assigned_end = assigned_shift_open_bounds(selected_date, shift_type)
+    # При переносе рейса на экскаватор без смены машиниста остаётся сама
+    # погрузка. Время разгрузки может отсутствовать или попасть в другую смену.
+    if by_loading:
+        unassigned = (
+            Q(loaded_at__gte=shift_start, loaded_at__lt=shift_end)
+            | Q(loaded_at__isnull=True, created_at__gte=shift_start, created_at__lt=shift_end)
+        )
+    else:
+        unassigned = Q(completed_at__gte=shift_start, completed_at__lt=shift_end)
     return (
         Q(
             loading_shift__shift_type=shift_type,
             loading_shift__opened_at__gte=assigned_start,
             loading_shift__opened_at__lt=assigned_end,
         )
-        | Q(
-            loading_shift__isnull=True,
-            completed_at__gte=shift_start,
-            completed_at__lt=shift_end,
-        )
+        | (Q(loading_shift__isnull=True) & unassigned)
     )
 
 
-def load_shift_trips(selected_date, shift_type, statuses=(TripStatus.COMPLETED,)):
+def load_shift_trips(selected_date, shift_type, statuses=(TripStatus.COMPLETED,), *, by_loading=False):
     return list(
         Trip.objects
         .filter(status__in=statuses)
-        .filter(shift_trip_filter(selected_date, shift_type))
+        .filter(shift_trip_filter(selected_date, shift_type, by_loading=by_loading))
         .select_related(
             'truck__equipment_type',
             'truck__model',
@@ -340,7 +345,7 @@ def build_hourly_shift_matrix(trips, meta):
     point_objects = {}
     excavator_objects = {}
     for trip in trips:
-        loaded_at = trip.created_at
+        loaded_at = trip.loaded_at or trip.created_at
         hour_index = next((
             hour['index'] for hour in hours
             if hour['start'] <= loaded_at < hour['end']
@@ -495,8 +500,9 @@ def build_dispatcher_shift_report(selected_date, shift_type):
         selected_date,
         shift_type,
         statuses=(TripStatus.LOADED_WAITING_UNLOAD, TripStatus.COMPLETED, TripStatus.UNCONTROLLED),
+        by_loading=True,
     )
-    open_trips = load_shift_trips(selected_date, shift_type, statuses=OPEN_TRIP_STATUSES)
+    open_trips = load_shift_trips(selected_date, shift_type, statuses=OPEN_TRIP_STATUSES, by_loading=True)
     downtimes = load_shift_downtimes(selected_date, shift_type)
     truck_rows, truck_totals = build_truck_rows(trips, downtimes, meta)
     excavation_rows, excavation_totals, other_rows = build_excavation_rows(hourly_trips, downtimes, meta)

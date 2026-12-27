@@ -19,7 +19,9 @@ from shifts.services import shift_plan_totals_for_dates
 from trips.models import Trip, TripClientAction, TripStatus
 from users.models import Employee, EmployeeAccess, Role
 
+from .dispatcher_shift_forms import build_dispatcher_shift_report
 from .hourly_grid import build_hourly_grid
+from .hourly_max import build_hourly_max
 from .shift_analytics import (
     build_excavator_dynamics,
     build_shift_analytics,
@@ -379,6 +381,37 @@ class ReportSemanticsRegressionTests(TestCase):
         self.assertEqual(context['carryover_trip_count'], 1)
         self.assertEqual(context['daily_carryover_trip_count'], 1)
         self.assertEqual(context['open_mechanic_downtime_count'], 1)
+
+    def test_unstaffed_load_stays_in_its_hour_after_delayed_sync_and_next_shift_unload(self):
+        loaded = self.event_at + timedelta(hours=8, minutes=59)
+        received = loaded + timedelta(minutes=5)
+        trip = Trip.objects.create(
+            truck=self.truck, excavator=self.excavator, rock_type=self.rock, dump_point=self.dump_point,
+            status=TripStatus.LOADED_WAITING_UNLOAD, loaded_at=loaded, volume_m3=Decimal('54'),
+        )
+        Trip.objects.filter(pk=trip.pk).update(created_at=received)
+        for done in (False, True):
+            if done:
+                Trip.objects.filter(pk=trip.pk).update(status=TripStatus.COMPLETED, completed_at=received)
+            with self.subTest(done=done):
+                day = build_hourly_grid(self.selected_date, 'day')
+                self.assertEqual((day['trips'], day['volume'], day['running']), (1, 54, int(not done)))
+                self.assertEqual([(h['label'], h['trips']) for h in day['hours'] if h['trips']], [('18', 1)])
+                self.assertEqual(build_hourly_grid(self.selected_date, 'night')['trips'], 0)
+                report = build_dispatcher_shift_report(self.selected_date, 'day')
+                self.assertEqual(report['hourly']['hours'][-1]['volume'], 54)
+                self.assertEqual(report['trips'], [])
+                night = build_dispatcher_shift_report(self.selected_date, 'night')
+                self.assertEqual(len(night['trips']), int(done))
+                self.assertEqual(night['hourly_trips'], [])
+                request = RequestFactory().get('/dispatcher/reports/', {
+                    'date': self.selected_date.isoformat(), 'shift_type': 'day',
+                })
+                tile = dispatcher_reports_context(request, self.access)['report_tiles'][0]
+                self.assertEqual(tile['primary'], '1 рейс.')
+                self.assertEqual(tile['secondary'], '1 экск. / 54 м³')
+                hourly_max = build_hourly_max(self.selected_date, 'day', '6', now=received)
+                self.assertEqual(hourly_max['total']['actual'], '54')
 
     def test_dispatcher_grid_tile_counts_the_same_trips_as_each_open_grid(self):
         night = self.event_at + timedelta(hours=10)
