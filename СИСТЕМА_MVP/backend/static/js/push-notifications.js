@@ -10,6 +10,101 @@
     var KEY_URL = "/push/key/";
     var SUBSCRIBE_URL = "/push/subscribe/";
     var PENDING_URL = "/push/pending/";
+    var dispatcher = document.body && document.body.dataset.appRoleCode === "dispatcher";
+    var MUTE_KEY = "dispatcher-push-muted-v1";
+    var statusTimer;
+
+    // Уведомления Windows и звук открытого Пульта настраиваются отдельно.
+    // Учитываем выбор и на страницах без шапки, например в отчётах.
+    function muted() {
+        if (!dispatcher) return false;
+        try { return window.localStorage.getItem(MUTE_KEY) === "1"; }
+        catch (error) { return false; }
+    }
+
+    function showPreference(message) {
+        if (!dispatcher) return;
+        var button = document.querySelector("[data-dispatcher-push-toggle]");
+        if (!button) return;
+        var on = !muted() && window.Notification.permission === "granted";
+        button.hidden = false;
+        button.setAttribute("aria-pressed", String(on));
+        button.title = "Уведомления на этом компьютере " + (on ? "включены" : "выключены");
+        var status = document.querySelector("[data-dispatcher-push-status]");
+        if (status && message) {
+            window.clearTimeout(statusTimer);
+            status.textContent = message;
+            status.hidden = false;
+            statusTimer = window.setTimeout(function () { status.hidden = true; }, 3500);
+        }
+    }
+
+    function dispatcherWorker(registration) {
+        return registration && registration.active &&
+            registration.active.scriptURL === window.location.origin + "/dispatcher-sw.js";
+    }
+
+    async function disconnect(registration, subscription) {
+        if (!dispatcher || !dispatcherWorker(registration) || !subscription) return;
+        // Отключаем именно эту подписку даже при недоступности сервера.
+        var endpoint = subscription.endpoint;
+        await subscription.unsubscribe();
+        if (await registration.pushManager.getSubscription()) throw Error("Подписка активна");
+        window.fetch("/push/unsubscribe/", {
+            method: "POST", credentials: "same-origin", keepalive: true,
+            headers: {"Content-Type": "application/json", "X-CSRFToken": csrfToken()},
+            body: JSON.stringify({endpoint: endpoint})
+        }).catch(function () {});
+    }
+
+    async function stopDispatcherPush() {
+        hideInvite();
+        var setup = document.querySelector("[data-push-setup]");
+        if (setup) setup.hidden = true;
+        var registration = await window.navigator.serviceWorker.getRegistration();
+        if (!dispatcherWorker(registration)) return;
+        var subscription = await registration.pushManager.getSubscription();
+        if (muted()) await disconnect(registration, subscription);
+    }
+
+    function bindPreference() {
+        var button = document.querySelector("[data-dispatcher-push-toggle]");
+        if (button) button.addEventListener("click", async function () {
+            if (button.disabled) return;
+            button.disabled = true;
+            try {
+                if (!muted() && window.Notification.permission === "granted") {
+                    window.localStorage.setItem(MUTE_KEY, "1");
+                    await stopDispatcherPush();
+                    showPreference("Уведомления выключены");
+                } else {
+                    if (window.Notification.permission === "denied") {
+                        showPreference("Разрешите уведомления в браузере");
+                        return;
+                    }
+                    window.localStorage.removeItem(MUTE_KEY);
+                    if (await enable({interactive: true})) {
+                        hideInvite();
+                        showPreference("Уведомления включены");
+                    } else {
+                        window.localStorage.setItem(MUTE_KEY, "1");
+                        await stopDispatcherPush();
+                        showPreference("Не удалось включить уведомления");
+                    }
+                }
+            } catch (error) {
+                showPreference("Сбой настройки. Повторите");
+            } finally {
+                button.disabled = false;
+            }
+        });
+        showPreference();
+        window.addEventListener("storage", function (event) {
+            if (event.key !== MUTE_KEY) return;
+            if (muted()) hideInvite();
+            showPreference();
+        });
+    }
 
     function cookie(name) {
         var prefix = name + "=";
@@ -69,7 +164,9 @@
     }
 
     function subscribe(registration, publicKey) {
+        if (muted() || (dispatcher && !dispatcherWorker(registration))) return Promise.resolve(null);
         return registration.pushManager.getSubscription().then(function (existing) {
+            if (muted()) return null;
             if (existing) return existing;
             return registration.pushManager.subscribe({
                 userVisibleOnly: true,
@@ -77,6 +174,7 @@
             });
         }).then(function (subscription) {
             if (!subscription) return null;
+            if (muted()) return disconnect(registration, subscription).then(function () { return null; });
             var payload = subscription.toJSON ? subscription.toJSON() : {};
             return window.fetch(SUBSCRIBE_URL, {
                 method: "POST",
@@ -91,7 +189,10 @@
                     endpoint: subscription.endpoint,
                     keys: payload.keys || {}
                 })
-            }).then(function () {
+            }).then(function (response) {
+                if (muted()) return disconnect(registration, subscription).then(function () { return null; });
+                if (dispatcher && !response.ok) return null;
+                showPreference();
                 return subscription;
             });
         });
@@ -99,14 +200,14 @@
 
     function enable(options) {
         var interactive = !!(options && options.interactive);
-        if (!supported()) return Promise.resolve(false);
+        if (!supported() || muted()) return Promise.resolve(false);
 
         return window.fetch(KEY_URL, {credentials: "same-origin", cache: "no-store"})
             .then(function (response) {
                 return response.ok ? response.json() : null;
             })
             .then(function (payload) {
-                if (!payload || !payload.ok || !payload.configured || !payload.public_key) {
+                if (muted() || !payload || !payload.ok || !payload.configured || !payload.public_key) {
                     return false;
                 }
                 var permission = window.Notification.permission;
@@ -118,16 +219,12 @@
                         if (result !== "granted") return false;
                         return window.navigator.serviceWorker.ready.then(function (registration) {
                             return subscribe(registration, payload.public_key);
-                        }).then(function () {
-                            return true;
-                        });
+                        }).then(Boolean);
                     });
                 }
                 return window.navigator.serviceWorker.ready.then(function (registration) {
                     return subscribe(registration, payload.public_key);
-                }).then(function () {
-                    return true;
-                });
+                }).then(Boolean);
             })
             .catch(function () {
                 return false;
@@ -144,6 +241,7 @@
                     button.disabled = false;
                     button.dataset.pushEnabled = ok ? "true" : "false";
                     if (ok) {
+                        showPreference();
                         refreshBadge();
                         hideInvite();
                     } else {
@@ -183,6 +281,7 @@
     function renderInvite() {
         var invite = inviteNode();
         if (!invite || !supported()) return;
+        if (muted()) return hideInvite();
 
         var permission = window.Notification.permission;
         if (permission === "granted") {
@@ -229,11 +328,14 @@
 
     function start() {
         if (!supported()) return;
+        if (dispatcher) bindPreference();
         bindEnableButtons();
         bindInvite();
         renderInvite();
         /* Уже разрешено — молча продлеваем подписку: она может истечь. */
-        if (window.Notification.permission === "granted") {
+        if (muted()) {
+            stopDispatcherPush().catch(function () { showPreference("Не удалось отключить уведомления"); });
+        } else if (window.Notification.permission === "granted") {
             enable({interactive: false});
         }
         refreshBadge();
@@ -247,7 +349,8 @@
         enable: enable,
         refreshBadge: refreshBadge,
         setBadge: setBadge,
-        supported: supported,
+        // Не показываем мастер первой настройки после осознанной отписки.
+        supported: function () { return supported() && !muted(); },
         /* Экран водителя перерисовывает вкладки, приглашение надо переподнять. */
         refreshInvite: function () {
             bindEnableButtons();
